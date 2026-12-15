@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
+import android.provider.Settings as AndroidSettings
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -18,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -26,6 +28,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.ApiException
+import com.obsidian.drivesync.alarm.AlarmScheduler
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.launch
 
 @Composable
@@ -43,7 +48,13 @@ fun AppTheme(content: @Composable () -> Unit) {
 @Composable
 fun AppRoot(vm: MainViewModel) {
     val picker by vm.picker.collectAsStateWithLifecycle()
-    if (picker != null) FolderPicker(vm, picker!!) else MainScreen(vm)
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val nav: @Composable () -> Unit = { BottomNav(tab) { tab = it } }
+    when {
+        picker != null -> FolderPicker(vm, picker!!)
+        tab == 0 -> MainScreen(vm, nav)
+        else -> AlarmsScreen(vm, nav)
+    }
 }
 
 private val intervals = listOf(15L to "15 minutes", 30L to "30 minutes", 60L to "1 hour", 180L to "3 hours",
@@ -51,7 +62,7 @@ private val intervals = listOf(15L to "15 minutes", 30L to "30 minutes", 60L to 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScreen(vm: MainViewModel) {
+fun MainScreen(vm: MainViewModel, bottomBar: @Composable () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val s by vm.settings.collectAsStateWithLifecycle()
@@ -92,6 +103,7 @@ fun MainScreen(vm: MainViewModel) {
 
     Scaffold(
         topBar = { TopAppBar(title = { Text("Drive Sync") }) },
+        bottomBar = bottomBar,
         snackbarHost = { SnackbarHost(snack) },
     ) { pad ->
         Column(
@@ -126,6 +138,8 @@ fun MainScreen(vm: MainViewModel) {
                 ToggleRow("Wi-Fi / unmetered only", s.wifiOnly, vm::setWifiOnly)
                 ToggleRow("Delete local files removed from Drive", s.deleteRemoved, vm::setDeleteRemoved)
             }
+
+            AlarmsCard(vm, s.alarmsEnabled, s.alarmNote)
 
             SectionCard("Status") {
                 if (sync.running) {
@@ -213,3 +227,42 @@ private fun FolderPicker(vm: MainViewModel, st: PickerState) {
 private fun prettyTree(uri: String): String = runCatching {
     DocumentsContract.getTreeDocumentId(Uri.parse(uri)).replace("primary:", "Internal storage/")
 }.getOrDefault(uri)
+
+
+@Composable
+private fun AlarmsCard(vm: MainViewModel, enabled: Boolean, note: String) {
+    val ctx = LocalContext.current
+    val alarms by vm.alarms.collectAsStateWithLifecycle()
+    var name by remember(note) { mutableStateOf(note) }
+    var tick by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tick++ }
+    val canExact = remember(tick) { AlarmScheduler.canExact(ctx) }
+
+    SectionCard("Alarms from a note") {
+        ToggleRow("Create alarms from my note", enabled, vm::setAlarmsEnabled)
+        if (enabled) {
+            OutlinedTextField(
+                value = name, onValueChange = { name = it }, singleLine = true,
+                label = { Text("Note file name") }, modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { vm.setAlarmNote(name) }, enabled = name.isNotBlank()) { Text("Save & scan") }
+                OutlinedButton(onClick = vm::refreshAlarms) { Text("Rescan") }
+            }
+            Text(
+                "Write lines like “Call mom at 7:30 pm”. No date = every day; add 2026-12-20 for a one-time alarm. " +
+                    "Tick a task (- [x]) to stop it. The note is read after every sync.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (!canExact) {
+                Text("Android needs “Alarms & reminders” permission for on-time alarms.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                Button(onClick = {
+                    if (Build.VERSION.SDK_INT >= 31) ctx.startActivity(
+                        Intent(AndroidSettings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${ctx.packageName}")))
+                }) { Text("Allow exact alarms") }
+            }
+            Text("${alarms.count { it.source == AlarmScheduler.NOTE }} alarm(s) from this note — manage them in the Alarms tab.", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}

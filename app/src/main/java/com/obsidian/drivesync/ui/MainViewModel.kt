@@ -8,6 +8,8 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.obsidian.drivesync.DriveSyncApp
+import com.obsidian.drivesync.alarm.AlarmScheduler
+import com.obsidian.drivesync.alarm.AlarmSync
 import com.obsidian.drivesync.data.Settings
 import com.obsidian.drivesync.drive.AuthRequiredException
 import com.obsidian.drivesync.drive.DriveClient
@@ -28,6 +30,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val settings = a.settings.flow.stateIn(viewModelScope, SharingStarted.Eagerly, Settings())
     val message = MutableStateFlow<String?>(null)
     val picker = MutableStateFlow<PickerState?>(null)
+    val alarms = a.db.alarmDao().observe().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val sync: StateFlow<SyncUi> = combine(
         wm.getWorkInfosForUniqueWorkFlow(SyncScheduler.MANUAL),
@@ -82,6 +85,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setWifiOnly(v: Boolean) = viewModelScope.launch { a.settings.setWifiOnly(v) }
     fun setDeleteRemoved(v: Boolean) = viewModelScope.launch { a.settings.setDeleteRemoved(v) }
     fun syncNow() = SyncScheduler.syncNow(a)
+
+    // ---- Alarms from note ----
+    fun setAlarmsEnabled(v: Boolean) = viewModelScope.launch {
+        a.settings.setAlarmsEnabled(v)
+        if (v) refreshAlarms() else AlarmScheduler.removeNoteAlarms(a, a.db.alarmDao())
+    }
+
+    fun setAlarmNote(name: String) = viewModelScope.launch {
+        a.settings.setAlarmNote(name)
+        if (settings.value.alarmsEnabled) refreshAlarms()
+    }
+
+    fun toggleAlarm(key: String, on: Boolean) = viewModelScope.launch {
+        if (!AlarmScheduler.setEnabled(a, a.db.alarmDao(), key, on)) message.value = "That alarm's date has already passed."
+    }
+
+    fun saveAlarm(key: String?, title: String, hour: Int, minute: Int, repeats: Boolean) = viewModelScope.launch {
+        AlarmScheduler.saveManual(a, a.db.alarmDao(), key, title, hour, minute, repeats)
+    }
+
+    fun deleteAlarm(key: String) = viewModelScope.launch { AlarmScheduler.delete(a, a.db.alarmDao(), key) }
+
+    /** Re-reads the already-downloaded note; no network needed. */
+    fun refreshAlarms() = viewModelScope.launch {
+        val n = AlarmSync.refresh(a, a, settings.value.alarmNote)
+        message.value = when (n) {
+            null -> "Note “${settings.value.alarmNote}” not found in the synced folder yet. Run a sync first."
+            0 -> "Found the note, but no lines with a time (e.g. “Call mom at 7:30 pm”)."
+            else -> "Found $n reminder line(s)."
+        }
+    }
 
     // ---- Drive folder picker ----
     private var pickerJob: Job? = null

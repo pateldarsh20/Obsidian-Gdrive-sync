@@ -10,6 +10,7 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.obsidian.drivesync.DriveSyncApp
+import com.obsidian.drivesync.alarm.AlarmSync
 import com.obsidian.drivesync.drive.AuthRequiredException
 import com.obsidian.drivesync.drive.DriveClient
 import com.obsidian.drivesync.drive.DriveException
@@ -52,6 +53,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 }
             }
             app.settings.saveResult(System.currentTimeMillis(), summary.text(), summary.errors)
+            if (s.alarmsEnabled) runCatching { AlarmSync.refresh(applicationContext, app, s.alarmNote) }
             return Result.success()
         } catch (e: CancellationException) {
             throw e

@@ -21,6 +21,8 @@ data class Settings(
     val lastSyncTime: Long = 0,
     val lastSummary: String? = null,
     val lastErrors: List<String> = emptyList(),
+    val alarmsEnabled: Boolean = false,
+    val alarmNote: String = "Alarms.md",
 ) {
     val ready get() = signedIn && driveFolderId != null && treeUri != null
 }
@@ -39,6 +41,8 @@ class SettingsRepo(private val ctx: Context) {
         val lastTime = longPreferencesKey("lastSyncTime")
         val lastSummary = stringPreferencesKey("lastSummary")
         val lastErrors = stringPreferencesKey("lastErrors")
+        val alarmsEnabled = booleanPreferencesKey("alarmsEnabled")
+        val alarmNote = stringPreferencesKey("alarmNote")
     }
 
     val flow: Flow<Settings> = ctx.store.data.map { p ->
@@ -55,6 +59,8 @@ class SettingsRepo(private val ctx: Context) {
             lastSyncTime = p[K.lastTime] ?: 0,
             lastSummary = p[K.lastSummary],
             lastErrors = p[K.lastErrors]?.split('\n')?.filter { it.isNotBlank() } ?: emptyList(),
+            alarmsEnabled = p[K.alarmsEnabled] ?: false,
+            alarmNote = p[K.alarmNote] ?: "Alarms.md",
         )
     }
 
@@ -72,6 +78,8 @@ class SettingsRepo(private val ctx: Context) {
     suspend fun setInterval(v: Long) = ctx.store.edit { it[K.interval] = v }
     suspend fun setWifiOnly(v: Boolean) = ctx.store.edit { it[K.wifi] = v }
     suspend fun setDeleteRemoved(v: Boolean) = ctx.store.edit { it[K.delete] = v }
+    suspend fun setAlarmsEnabled(v: Boolean) = ctx.store.edit { it[K.alarmsEnabled] = v }
+    suspend fun setAlarmNote(v: String) = ctx.store.edit { it[K.alarmNote] = v.trim() }
 
     suspend fun saveResult(time: Long, summary: String, errors: List<String>) = ctx.store.edit {
         it[K.lastTime] = time; it[K.lastSummary] = summary

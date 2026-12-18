@@ -18,7 +18,7 @@ class AuthManager(private val context: Context) {
     private val client get() = Identity.getAuthorizationClient(context)
 
     private val request = AuthorizationRequest.builder()
-        .setRequestedScopes(listOf(Scope(DRIVE_READONLY)))
+        .setRequestedScopes(listOf(Scope(DRIVE)))
         .build()
 
     suspend fun authorize(): AuthorizationResult = client.authorize(request).await()
@@ -37,6 +37,6 @@ class AuthManager(private val context: Context) {
     }
 
     companion object {
-        const val DRIVE_READONLY = "https://www.googleapis.com/auth/drive.readonly"
+        const val DRIVE = "https://www.googleapis.com/auth/drive"
     }
 }

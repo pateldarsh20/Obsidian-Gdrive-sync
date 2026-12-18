@@ -53,7 +53,8 @@ fun AppRoot(vm: MainViewModel) {
     when {
         picker != null -> FolderPicker(vm, picker!!)
         tab == 0 -> MainScreen(vm, nav)
-        else -> AlarmsScreen(vm, nav)
+        tab == 1 -> AlarmsScreen(vm, nav)
+        else -> StepsScreen(nav)
     }
 }
 
@@ -74,7 +75,7 @@ fun MainScreen(vm: MainViewModel, bottomBar: @Composable () -> Unit) {
     val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
         runCatching { Identity.getAuthorizationClient(ctx).getAuthorizationResultFromIntent(res.data) }
-            .onSuccess { vm.onAuthorized(it) }
+            .onSuccess { vm.onAuthorized(it); vm.showMessage(accessMessage(it.grantedScopes)) }
             .onFailure { vm.showMessage("Sign-in cancelled or failed") }
     }
     val pickTree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -90,7 +91,7 @@ fun MainScreen(vm: MainViewModel, bottomBar: @Composable () -> Unit) {
         try {
             val r = vm.authorize()
             if (r.hasResolution()) consent.launch(IntentSenderRequest.Builder(r.pendingIntent!!.intentSender).build())
-            else vm.onAuthorized(r)
+            else { vm.onAuthorized(r); vm.showMessage(accessMessage(r.grantedScopes)) }
         } catch (e: ApiException) {
             vm.showMessage(
                 if (e.statusCode == 10) "OAuth client misconfigured (package name / SHA-1). See README."
@@ -100,6 +101,15 @@ fun MainScreen(vm: MainViewModel, bottomBar: @Composable () -> Unit) {
             vm.showMessage("Sign-in failed: ${e.message}")
         }
     }
+
+    var confirmDisconnect by remember { mutableStateOf(false) }
+    if (confirmDisconnect) AlertDialog(
+        onDismissRequest = { confirmDisconnect = false },
+        title = { Text("Disconnect Google account?") },
+        text = { Text("Syncing stops until you connect again. Your files are not deleted.") },
+        confirmButton = { TextButton(onClick = { confirmDisconnect = false; vm.disconnect() }) { Text("Disconnect") } },
+        dismissButton = { TextButton(onClick = { confirmDisconnect = false }) { Text("Cancel") } },
+    )
 
     Scaffold(
         topBar = { TopAppBar(title = { Text("Drive Sync") }) },
@@ -113,19 +123,20 @@ fun MainScreen(vm: MainViewModel, bottomBar: @Composable () -> Unit) {
             SectionCard("Google account") {
                 if (s.signedIn) {
                     Text(s.email ?: "Connected")
-                    OutlinedButton(onClick = vm::disconnect) { Text("Disconnect") }
+                    Button(onClick = { connect() }) { Text("Reconnect / grant write access") }
+                    TextButton(onClick = { confirmDisconnect = true }) { Text("Disconnect", color = MaterialTheme.colorScheme.error) }
                 } else {
-                    Text("Connect to read your Drive files. The app only requests read-only access.")
+                    Text("Connect to sync your Drive folder both ways. The app asks for read and write access to Drive.")
                     Button(onClick = { connect() }) { Text("Connect Google account") }
                 }
             }
 
-            SectionCard("Drive folder (source)") {
+            SectionCard("Drive folder") {
                 Text(s.driveFolderName ?: "Not selected")
                 OutlinedButton(onClick = vm::openPicker, enabled = s.signedIn) { Text("Choose Drive folder") }
             }
 
-            SectionCard("Device folder (destination)") {
+            SectionCard("Device folder") {
                 Text(s.treeUri?.let(::prettyTree) ?: "Not selected", maxLines = 2, overflow = TextOverflow.Ellipsis)
                 OutlinedButton(onClick = { pickTree.launch(null) }) { Text("Choose device folder") }
                 Text("Tip: pick or create a dedicated sub-folder; Android blocks the storage root and Download itself.",
@@ -136,7 +147,7 @@ fun MainScreen(vm: MainViewModel, bottomBar: @Composable () -> Unit) {
                 ToggleRow("Sync automatically", s.autoSync, vm::setAuto, enabled = s.ready)
                 if (s.autoSync) IntervalPicker(s.intervalMinutes, vm::setInterval)
                 ToggleRow("Wi-Fi / unmetered only", s.wifiOnly, vm::setWifiOnly)
-                ToggleRow("Delete local files removed from Drive", s.deleteRemoved, vm::setDeleteRemoved)
+                ToggleRow("Sync deletions (deleted files go to trash for 30 days)", s.deleteRemoved, vm::setDeleteRemoved)
             }
 
             AlarmsCard(vm, s.alarmsEnabled, s.alarmNote)
@@ -155,10 +166,21 @@ fun MainScreen(vm: MainViewModel, bottomBar: @Composable () -> Unit) {
                     if (s.lastErrors.size > 5) Text("…and ${s.lastErrors.size - 5} more", style = MaterialTheme.typography.bodySmall)
                 }
                 Button(onClick = vm::syncNow, enabled = s.ready && !sync.running) { Text("Sync now") }
+                if (!s.ready) Text(
+                    when {
+                        !s.signedIn -> "Sync is off: connect your Google account (top of this screen)."
+                        s.driveFolderId == null -> "Choose a Drive folder first."
+                        else -> "Choose a device folder first."
+                    },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
         }
     }
 }
+
+private fun accessMessage(granted: List<String>) =
+    if (granted.any { it.endsWith("/auth/drive") }) "Connected – Drive read & write access is on"
+    else "Connected, but write access was NOT granted. Tap Reconnect and allow full Drive access."
 
 @Composable
 private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {

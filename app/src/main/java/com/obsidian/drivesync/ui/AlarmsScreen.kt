@@ -31,6 +31,7 @@ fun BottomNav(tab: Int, onTab: (Int) -> Unit) {
     NavigationBar {
         NavigationBarItem(selected = tab == 0, onClick = { onTab(0) }, icon = { Text("⟳") }, label = { Text("Sync") })
         NavigationBarItem(selected = tab == 1, onClick = { onTab(1) }, icon = { Text("⏰") }, label = { Text("Alarms") })
+        NavigationBarItem(selected = tab == 2, onClick = { onTab(2) }, icon = { Text("👣") }, label = { Text("Steps") })
     }
 }
 

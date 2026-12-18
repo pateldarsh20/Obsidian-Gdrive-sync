@@ -19,6 +19,8 @@ data class SyncedFile(
     /** "md5:<hash>" or "mt:<modifiedTime>" – whatever identified the remote content we downloaded. */
     val version: String,
     val size: Long,
+    /** Local last-modified time right after we last synced this file; used to detect edits made on the phone. */
+    @ColumnInfo(defaultValue = "-1") val localMtime: Long = -1,
 )
 
 @Dao
@@ -73,7 +75,7 @@ interface AlarmDao {
     suspend fun clear()
 }
 
-@Database(entities = [SyncedFile::class, ScheduledAlarm::class], version = 3, exportSchema = false)
+@Database(entities = [SyncedFile::class, ScheduledAlarm::class], version = 4, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): SyncedFileDao
     abstract fun alarmDao(): AlarmDao

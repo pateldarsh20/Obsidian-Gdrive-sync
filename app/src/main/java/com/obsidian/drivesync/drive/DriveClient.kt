@@ -8,7 +8,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Request
 import okhttp3.Response
 import java.io.File
@@ -16,6 +19,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.security.DigestOutputStream
 import java.security.MessageDigest
+import java.time.Instant
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
@@ -27,6 +31,12 @@ data class DriveFile(
     val md5Checksum: String? = null,
     val modifiedTime: String? = null,
     val size: String? = null,
+)
+
+@Serializable
+private data class FileMeta(
+    val name: String? = null, val parents: List<String>? = null, val mimeType: String? = null,
+    val modifiedTime: String? = null, val trashed: Boolean? = null,
 )
 
 @Serializable
@@ -97,6 +107,48 @@ class DriveClient(private val tokens: TokenProvider) {
         }
     }
 
+    private fun jsonBody(m: FileMeta) = json.encodeToString(FileMeta.serializer(), m)
+        .toRequestBody("application/json; charset=utf-8".toMediaType())
+
+    private fun auth(b: Request.Builder, token: String) = b.header("Authorization", "Bearer $token")
+
+    suspend fun createFolder(parentId: String, name: String): String =
+        execute({ t ->
+            auth(Request.Builder().url("$BASE?supportsAllDrives=true&fields=$FIELDS_ONE"), t)
+                .post(jsonBody(FileMeta(name = name, parents = listOf(parentId), mimeType = FOLDER))).build()
+        }) { json.decodeFromString<DriveFile>(it.body!!.string()).id }
+
+    /**
+     * Creates ([fileId] == null, inside [parentId]) or replaces the content of a file, keeping the
+     * local modified time so Drive and other devices agree on "newest".
+     */
+    suspend fun upload(parentId: String?, fileId: String?, name: String, mime: String, mtimeMs: Long, src: File): DriveFile {
+        val create = fileId == null
+        val start = (if (create) UPLOAD else "$UPLOAD/$fileId") + "?uploadType=resumable&supportsAllDrives=true&fields=$FIELDS_ONE"
+        val meta = FileMeta(
+            name = if (create) name else null,
+            parents = if (create) listOf(parentId!!) else null,
+            modifiedTime = Instant.ofEpochMilli(mtimeMs).toString(),
+        )
+        val session = execute({ t ->
+            auth(Request.Builder().url(start), t)
+                .header("X-Upload-Content-Type", mime)
+                .header("X-Upload-Content-Length", src.length().toString())
+                .method(if (create) "POST" else "PATCH", jsonBody(meta)).build()
+        }) { it.header("Location") ?: throw IOException("Drive did not return an upload session") }
+        return execute({ t ->
+            auth(Request.Builder().url(session), t).put(src.asRequestBody(mime.toMediaType())).build()
+        }) { json.decodeFromString<DriveFile>(it.body!!.string()) }
+    }
+
+    /** Moves a file to the Drive trash (recoverable for 30 days). */
+    suspend fun trash(fileId: String) {
+        execute({ t ->
+            auth(Request.Builder().url("$BASE/$fileId?supportsAllDrives=true&fields=id"), t)
+                .patch(jsonBody(FileMeta(trashed = true))).build()
+        }) { it.body?.close() }
+    }
+
     private fun get(url: HttpUrl, token: String) =
         Request.Builder().url(url).header("Authorization", "Bearer $token").build()
 
@@ -150,8 +202,10 @@ class DriveClient(private val tokens: TokenProvider) {
     companion object {
         const val FOLDER = "application/vnd.google-apps.folder"
         private const val BASE = "https://www.googleapis.com/drive/v3/files"
+        private const val UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
+        private const val FIELDS_ONE = "id,name,mimeType,md5Checksum,modifiedTime,size"
         private const val MAX_ATTEMPTS = 5
-        private val json = Json { ignoreUnknownKeys = true }
+        private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
         private val http: OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
